@@ -15,7 +15,7 @@ Website: [geni.kids](https://geni.kids) — learn more, see features, and read t
 
 ## What is Geni?
 
-Geni is a learning app for children that combines guided reading and math practice in a single, fun experience. Kids follow a progress map, complete reading sessions with comprehension exercises, and solve math challenges — all while parents track their progress from a PIN-protected dashboard. The app works entirely on-device — no account required, no data leaves the family's iCloud.
+Geni is a learning app for children that combines guided reading and math practice in a single, fun experience. Kids follow a progress map, complete reading sessions with comprehension exercises, and solve math challenges — all while parents track their progress from a PIN-protected dashboard. The app works offline with no account required, and progress stays on the device and in the family's own iCloud.
 
 ## Features
 
@@ -37,7 +37,7 @@ Geni is a learning app for children that combines guided reading and math practi
 
 ## Privacy
 
-Geni has **zero backend servers**. All data is stored locally on-device or synced via the family's own iCloud account (CloudKit). No analytics, no tracking, no third-party SDKs. The parent PIN is stored in the device Keychain and never synced.
+Geni has **zero backend servers**. All data is stored locally on-device or synced via the family's own iCloud account (CloudKit). No analytics, no tracking, no third-party SDKs. The parent PIN is stored in the device Keychain and never synced. Reading aloud uses Apple's speech recognition, which may process audio on Apple's servers; Geni never saves it.
 
 ## Tech Stack
 

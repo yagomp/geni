@@ -1,40 +1,69 @@
 #!/bin/bash
-# Pre-commit hook: scan staged files for common secret patterns.
+# Scan the staged blobs, including binary assets, without copying their contents into the shell.
 # Install via: bash scripts/install-hooks.sh
+set -eo pipefail
+export LC_ALL=C
 
-set -e
+patterns=()
+labels=()
+terms=()
+rule() {
+  patterns+=("$1")
+  labels+=("$2")
+  terms+=(-e "$1")
+}
+rule 'AKIA[0-9A-Z]{16}' 'AWS Access Key'
+rule 'sk-[a-zA-Z0-9]{32,}' 'Generic secret key'
+rule 'ghp_[a-zA-Z0-9]{36}' 'GitHub personal token'
+rule 'ghs_[a-zA-Z0-9]{36}' 'GitHub app token'
+rule 'BEGIN RSA PRIVATE KEY|BEGIN EC PRIVATE KEY|BEGIN OPENSSH PRIVATE KEY' 'Private key'
+rule 'MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQ' 'App Store Connect p8 key'
 
-STAGED=$(git diff --cached --name-only --diff-filter=ACM)
+# With blob IDs as arguments, -l returns only IDs, never the matching lines. Search all
+# patterns together on the common clean path. Only a hit needs per-rule diagnostics.
+scan_batch() {
+  local hits rc i k
+  if hits=$(git grep --threads=1 --no-color --no-textconv -a -l -E "${terms[@]}" "${objects[@]}" --); then
+    found=1
+    for i in "${!objects[@]}"; do
+      [[ "$hits" == *"${objects[i]}"* ]] || continue
+      for k in "${!patterns[@]}"; do
+        if git grep --threads=1 --no-textconv -a -q -E -e "${patterns[k]}" "${objects[i]}" --; then
+          printf 'SECRET DETECTED in %q (pattern: %s)\n' "${files[i]}" "${labels[k]}"
+        else
+          rc=$?
+          [[ $rc == 1 ]] || return "$rc"
+        fi
+      done
+    done
+  else
+    rc=$?
+    # Only 1 means no match. Any other Git failure must stop the commit.
+    [[ $rc == 1 ]] || return "$rc"
+  fi
+}
 
-if [ -z "$STAGED" ]; then
-  exit 0
-fi
+scan_index() {
+  local header file mode object found=0
+  local -a objects=() files=()
+  while IFS= read -r -d '' header; do
+    IFS= read -r -d '' file || return 2
+    # --raw -z --no-renames gives a header and one literal path. Gitlinks are commits.
+    read -r _ mode _ object _ <<< "$header"
+    [[ $mode == 160000 || $file == scripts/pre-commit.sh ]] && continue
+    objects+=("$object")
+    files+=("$file")
+    if (( ${#objects[@]} == 256 )); then
+      scan_batch
+      objects=()
+      files=()
+    fi
+  done
+  if (( ${#objects[@]} )); then scan_batch; fi
+  if (( found )); then
+    echo 'Commit blocked. Remove secrets before committing.'
+    exit 1
+  fi
+}
 
-FOUND=0
-for FILE in $STAGED; do
-  # Skip this file itself
-  [[ "$FILE" == "scripts/pre-commit.sh" ]] && continue
-
-  CONTENT=$(git show ":$FILE" 2>/dev/null) || continue
-
-  check() {
-    echo "$CONTENT" | grep -qE -e "$1" && \
-      echo "SECRET DETECTED in $FILE (pattern: $2)" && FOUND=1 || true
-  }
-
-  check 'AKIA[0-9A-Z]{16}' 'AWS Access Key'
-  check 'sk-[a-zA-Z0-9]{32,}' 'Generic secret key'
-  check 'ghp_[a-zA-Z0-9]{36}' 'GitHub personal token'
-  check 'ghs_[a-zA-Z0-9]{36}' 'GitHub app token'
-  check 'BEGIN RSA PRIVATE KEY|BEGIN EC PRIVATE KEY|BEGIN OPENSSH PRIVATE KEY' 'Private key'
-  check 'MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQ' 'App Store Connect p8 key'
-done
-
-if [ $FOUND -ne 0 ]; then
-  echo ""
-  echo "Commit blocked. Remove secrets before committing."
-  echo "If this is a false positive, add an exception in scripts/pre-commit.sh."
-  exit 1
-fi
-
-exit 0
+git diff --cached --raw --no-abbrev --no-renames --no-ext-diff --diff-filter=ACMT -z -- | scan_index
